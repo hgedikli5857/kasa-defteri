@@ -359,7 +359,7 @@ function subscribe() {
       else { S[col] = rows; decide(); }
     }, e => toast(failMsg(e))));
   });
-  unsubs.push(fb.fs.onSnapshot(metaRef(), s => { meta = s.exists() ? s.data() : {}; Drive.fromMeta(meta); if (meta.manualRates) { RATES.manual = meta.manualRates; ls.set("kd-manual-rates", JSON.stringify(meta.manualRates)); } render(); }, () => { }));
+  unsubs.push(fb.fs.onSnapshot(metaRef(), s => { meta = s.exists() ? s.data() : {}; Drive.fromMeta(meta); setTimeout(() => Bridge.tick(), 3000); if (meta.manualRates) { RATES.manual = meta.manualRates; ls.set("kd-manual-rates", JSON.stringify(meta.manualRates)); } render(); }, () => { }));
 }
 function decide() { mode = COLS.every(c => S[c].length === 0) ? "empty" : "live"; render(); }
 
@@ -2245,7 +2245,8 @@ function accountPanel() {
   openSheet("Hesabım", `<div class="form">
     <div style="display:flex;gap:12px;align-items:center">${user.photoURL ? `<img src="${esc(user.photoURL)}" alt="" width="44" height="44" style="border-radius:50%" referrerpolicy="no-referrer">` : ""}<div><b>${esc(user.displayName || "")}</b><div class="muted" style="font-size:.88rem">${esc(user.email || "")}</div></div></div>
     <p class="muted" style="margin:0;font-size:.88rem">Bu Google hesabıyla girdiğin tüm cihazlarda aynı kayıtları görürsün.</p>
-    <div class="foot" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn" data-act="export-json">Yedek dosyası indir</button><button class="btn" data-act="import">Yedek dosyasından yükle</button><button class="btn" data-act="reset">İşlemleri sıfırla</button><button class="btn" data-act="mobile-toggle">📱 Mobil görünüm: ${isMobileView() ? "açık" : "kapalı"}</button><button class="btn" data-act="side-toggle">📑 Soldaki hesap listesi: ${ls.get("kd-side") === "0" ? "kapalı" : "açık"}</button>${isMobileView() ? `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="muted" style="font-size:.85rem">Yazı boyutu:</span>${ZOOMS.map(([k, l]) => `<button class="btn small" data-zoom="${k}" aria-pressed="${zoomKey() === k}">${l}</button>`).join("")}</span>` : ""}<button class="btn" data-act="cats">Kategoriler</button><button class="btn" data-act="rates">Kurlar</button></div>
+    <div class="foot" style="justify-content:flex-start;flex-wrap:wrap"><button class="btn" data-act="export-json">Yedek dosyası indir</button><button class="btn" data-act="import">Yedek dosyasından yükle</button><button class="btn" data-act="reset">İşlemleri sıfırla</button><button class="btn" data-act="mobile-toggle">📱 Mobil görünüm: ${isMobileView() ? "açık" : "kapalı"}</button><button class="btn" data-act="side-toggle">📑 Soldaki hesap listesi: ${ls.get("kd-side") === "0" ? "kapalı" : "açık"}</button>${isMobileView() ? `<span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="muted" style="font-size:.85rem">Yazı boyutu:</span>${ZOOMS.map(([k, l]) => `<button class="btn small" data-zoom="${k}" aria-pressed="${zoomKey() === k}">${l}</button>`).join("")}</span>` : ""}<button class="btn" data-act="cats">Kategoriler</button><button class="btn" data-act="rates">Kurlar</button><button class="btn" data-act="claude-link">🤖 Claude bağlantısı: ${Bridge.key() ? "açık" : "kapalı"}</button></div>
+    ${Bridge.key() ? `<p class="small-note" style="margin:0">Açıkken Claude, senin istediğin ekstre ve kayıtları uygulamaya bırakır; uygulama açıkken kendi içe aktarmasıyla ekler (tekrarlar atlanır). Claude'un okuyabilmesi için bakiyeler ve son 6 ayın işlemlerinden bir özet paylaşılır.${Bridge.err ? ` <span class="neg">Son hata: ${esc(Bridge.err)}</span>` : ""}</p>` : ""}
     <div class="foot"><span></span><div class="r"><button class="btn danger" data-act="signout">Çıkış yap</button></div></div></div>`);
 }
 function ratesPanel() {
@@ -2822,6 +2823,7 @@ document.addEventListener("click", async e => {
   if (a === "signin") return signIn();
   if (a === "signout") return signOutNow();
   if (a === "account") return accountPanel();
+  if (a === "claude-link") return Bridge.toggle();
   if (a === "install") { if (installEvt) { installEvt.prompt(); installEvt = null; renderNotice(); } return; }
   if (a === "new-gelir") return txnForm(null, "gelir");
   if (a === "new-gider" || a === "new-txn") return el.closest("#accDetail") && acc(ui.accView) ? txnForm({ type: "gider", accountId: ui.accView, date: TODAY }, "gider") : txnForm(null, "gider");
@@ -3303,3 +3305,99 @@ document.addEventListener("submit", e => { if (e.target.id !== "asForm") return;
 document.addEventListener("change", e => { const c = e.target.closest?.("#asstRoot [data-card]"); if (!c || !AS.drafts[c.dataset.card]) return; if (e.target.dataset.f === "cat" || e.target.dataset.f === "acc") { const d = asReadCard(c.dataset.card); if (e.target.dataset.f === "cat") d.sub = ""; asRender(); } });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && AS.open && !$("#ov")) asClose(); });
 asRender(); // ilk render modül sonundan önce olduysa düğmeyi şimdi göster
+
+/* ---------- Claude bağlantısı (Supabase köprüsü) ----------
+   Claude, Kasa Defteri'ne doğrudan yazamaz (Firestore yalnızca senin Google girişinle açılır).
+   Bunun yerine Claude bir "gelen kutusu"na iş bırakır; açık olan uygulama işi alır, kendi içe aktarma
+   mantığıyla (aynı importKey, aynı tekrar kontrolü) Firestore'a yazar ve sonucu bildirir.
+   Uygulama ayrıca Claude'un okuyabilmesi için hesap bakiyeleri ve son işlemlerden bir özet bırakır.
+   Anahtar Firestore'daki kullanıcı belgesinde (meta.claudeKey) durur: aynı Google hesabıyla giren her cihaz kullanır. */
+const KB_URL = "https://dpiuyhwjvagezsuhgqxp.supabase.co/rest/v1/rpc/";
+const KB_APIKEY = "sb_publishable_df7D0hq4YaF3B-Ph9-KgRg_mBAsqpIx"; // herkese açık anahtar; tablolar yalnızca anahtarlı RPC ile açılır
+const Bridge = {
+  busy: false, last: 0, snapHash: "", snapAt: 0, err: "",
+  key() { return live() && meta && typeof meta.claudeKey === "string" && meta.claudeKey.length >= 32 ? meta.claudeKey : ""; },
+  async rpc(fn, args) {
+    const r = await fetch(KB_URL + fn, { method: "POST", headers: { apikey: KB_APIKEY, "Content-Type": "application/json" }, body: JSON.stringify(args) });
+    if (!r.ok) { let m = ""; try { m = (await r.json()).message; } catch (_) { } throw new Error(m || "Claude bağlantısı hatası " + r.status); }
+    return r.status === 204 ? null : r.json();
+  },
+  async toggle() {
+    if (mode !== "live") { toast("Önce defterinde en az bir kayıt olmalı."); return; }
+    const k = this.key();
+    if (k) {
+      try { await this.rpc("kasa_unlink", { p_key: k }); } catch (e) { }
+      meta.claudeKey = null;
+      await safe(() => fb.fs.setDoc(metaRef(), { claudeKey: null }, { merge: true }), "Claude bağlantısı kapatıldı");
+    } else {
+      const nk = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, "0")).join("");
+      try { await this.rpc("kasa_pull", { p_key: nk }); }
+      catch (e) { toast(/yetkisiz/.test(e.message) ? "Başka bir anahtar bağlı. Claude'dan bağlantıyı sıfırlamasını iste." : e.message); return; }
+      meta.claudeKey = nk;
+      await safe(() => fb.fs.setDoc(metaRef(), { claudeKey: nk }, { merge: true }), "Claude bağlantısı açıldı");
+      closeSheet(); this.tick(true); return;
+    }
+    accountPanel();
+  },
+  // Claude'un okuyacağı özet: hesaplar (güncel bakiye) + son 180 günün işlemleri + bekleyen vadeler + kategoriler
+  snapshot() {
+    const from = addDays(TODAY, -180);
+    return {
+      at: new Date().toISOString(), today: TODAY,
+      accounts: S.accounts.map(a => clean({ id: a.id, name: accName(a), kind: a.kind, asset: accAsset(a), balance: Math.round(balanceOf(a) * 100) / 100, limit: a.limit, cutDay: a.cutDay, stmtDebt: a.stmtDebt, stmtDate: a.stmtDate, dueDate: a.dueDate, minPay: a.minPay, excl: a.excl || undefined })),
+      txns: S.txns.filter(t => t.date >= from).sort((a, b) => a.date < b.date ? 1 : -1).map(t => clean({ id: t.id, d: t.date, ty: t.type, amt: t.amount, acc: t.accountId, to: t.toAccountId, c: t.category, s: t.sub || undefined, n: (t.note || "").slice(0, 80), inst: t.inst, imp: t.importKey ? 1 : undefined, src: t.src })),
+      plans: S.plans.filter(p => p.status !== "tamam").map(p => clean({ id: p.id, dir: p.dir, amt: p.amount, due: p.due, c: p.category, n: (p.note || "").slice(0, 80), repeat: p.repeat })),
+      cats: catsObj()
+    };
+  },
+  async runJob(j) {
+    const P = j.payload || {};
+    if (j.kind === "file") { // ekstre dosyası: Gmail otomatik içe aktarmayla aynı yol
+      const bin = Uint8Array.from(atob(P.b64 || ""), c => c.charCodeAt(0)), file = new File([bin], P.name || "ekstre.pdf");
+      const rows = await IMP.fileToRows(file);
+      const ids = [...new Set([...(rows.ids || []), ...IMP.statementIds("", file.name)])], byId = accountForIds(ids);
+      const accId = acc(P.accountId) ? P.accountId : byId ? byId.id : null;
+      if (!accId) return { status: "hata", result: { err: "hesap bulunamadı", ids } };
+      imp = { accountId: accId }; setupImp(rows, file);
+      const its = imp.items, sel = its.filter(x => x.sel);
+      const res = { accountId: accId, account: accName(acc(accId)), found: its.length, added: sel.length, replaced: sel.filter(x => x.replaceId).length,
+        skipped: its.filter(x => !x.sel).map(x => ({ d: x.date, amt: x.amount, n: (x.desc || "").slice(0, 50), why: x.dup || "seçilmedi" })),
+        spent: Math.round(sum(sel.filter(x => x.type === "gider"), x => x.amt) * 100) / 100, income: Math.round(sum(sel.filter(x => x.type === "gelir"), x => x.amt) * 100) / 100,
+        byCat: sel.filter(x => x.type === "gider").reduce((o, x) => { const c = x.cat.split("|")[0]; o[c] = Math.round(((o[c] || 0) + x.amt) * 100) / 100; return o; }, {}) };
+      if (sel.length || imp.meta) await commitImport(true); else imp = null;
+      return { status: sel.length ? "tamam" : "atlandi", result: res };
+    }
+    if (j.kind === "txn") { // tek kayıt (ör. SMS'ten harcama)
+      const key = String(P.key || "claude-" + j.id);
+      if (S.txns.some(t => t.claudeKey === key)) return { status: "atlandi", result: { why: "zaten var", key } };
+      if (!acc(P.accountId) || !(+P.amount > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(P.date || "") || !["gelir", "gider"].includes(P.type)) return { status: "hata", result: { err: "eksik alan (accountId, amount, date, type)" } };
+      const t = { id: uid8(), type: P.type, amount: Math.round(+P.amount * 100) / 100, date: P.date, accountId: P.accountId, category: P.category || (P.type === "gelir" ? "Diğer gelir" : "Diğer gider"), sub: P.sub || "", contactId: "", note: String(P.note || "").slice(0, 140), src: "claude", claudeKey: key };
+      if (+P.inst > 1 && P.type === "gider") t.inst = +P.inst;
+      put("txns", t);
+      return { status: "tamam", result: { id: t.id, key } };
+    }
+    return { status: "hata", result: { err: "bilinmeyen iş türü" } };
+  },
+  async tick(force) {
+    const k = this.key(); if (!k || mode !== "live" || this.busy || !navigator.onLine) return;
+    if (!force && Date.now() - this.last < 60e3) return;
+    if (imp || ($("#sheetRoot") && $("#sheetRoot").innerHTML.trim())) return; // kullanıcı bir iş yaparken araya girme
+    this.busy = true; this.last = Date.now(); this.err = "";
+    let n = 0;
+    try {
+      const jobs = (await this.rpc("kasa_pull", { p_key: k })) || [];
+      for (const j of jobs) {
+        let out; try { out = await this.runJob(j); } catch (e) { imp = null; out = { status: "hata", result: { err: String(e.message || e).slice(0, 300) } }; }
+        if (out.status === "tamam") n += out.result.added || 1;
+        await this.rpc("kasa_ack", { p_key: k, p_id: j.id, p_status: out.status, p_result: out.result });
+      }
+      if (jobs.length) await new Promise(r => setTimeout(r, 1500)); // Firestore anlık görüntüsü güncellensin
+      const snap = this.snapshot(), h = JSON.stringify({ ...snap, at: 0 });
+      if (h !== this.snapHash || Date.now() - this.snapAt > 30 * 60e3) { await this.rpc("kasa_snapshot", { p_key: k, p_data: snap }); this.snapHash = h; this.snapAt = Date.now(); }
+    } catch (e) { this.err = e.message || String(e); }
+    this.busy = false;
+    if (n) toast(`Claude ${n} kayıt ekledi`);
+  }
+};
+setInterval(() => { if (!document.hidden) Bridge.tick(); }, 20e3);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(() => Bridge.tick(), 4000); });
