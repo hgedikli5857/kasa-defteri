@@ -3352,9 +3352,10 @@ const Bridge = {
   },
   async runJob(j) {
     const P = j.payload || {};
-    if (j.kind === "file") { // ekstre dosyası: Gmail otomatik içe aktarmayla aynı yol
-      const bin = Uint8Array.from(atob(P.b64 || ""), c => c.charCodeAt(0)), file = new File([bin], P.name || "ekstre.pdf");
-      const rows = await IMP.fileToRows(file);
+    if (j.kind === "file") { // ekstre dosyası (ya da Claude'un aynı okuyucuyla çıkardığı tablo): Gmail otomatik içe aktarmayla aynı yol
+      let rows, file;
+      if (Array.isArray(P.rows)) { rows = P.rows.map(r => Array.isArray(r) ? r.map(c => c ?? "") : []); if (P.meta) rows.meta = P.meta; rows.ids = Array.isArray(P.ids) ? P.ids.map(String) : []; file = new File([""], P.name || "ekstre.pdf"); }
+      else { const bin = Uint8Array.from(atob(P.b64 || ""), c => c.charCodeAt(0)); file = new File([bin], P.name || "ekstre.pdf"); rows = await IMP.fileToRows(file); }
       const ids = [...new Set([...(rows.ids || []), ...IMP.statementIds("", file.name)])], byId = accountForIds(ids);
       const accId = acc(P.accountId) ? P.accountId : byId ? byId.id : null;
       if (!accId) return { status: "hata", result: { err: "hesap bulunamadı", ids } };
