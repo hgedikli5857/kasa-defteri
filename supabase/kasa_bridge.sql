@@ -12,7 +12,7 @@ create table if not exists public.kasa_bridge (
 create table if not exists public.kasa_inbox (
   id bigint generated always as identity primary key,
   created_at timestamptz not null default now(),
-  kind text not null check (kind in ('file', 'txn', 'del', 'acc')),
+  kind text not null check (kind in ('file', 'txn', 'del', 'acc', 'sync')),
   payload jsonb not null,
   note text,
   status text not null default 'bekliyor' check (status in ('bekliyor', 'tamam', 'hata', 'atlandi')),

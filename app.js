@@ -3370,7 +3370,12 @@ const Bridge = {
     if (j.kind === "txn") { // tek kayıt (ör. SMS'ten harcama)
       const key = String(P.key || "claude-" + j.id);
       if (S.txns.some(t => t.claudeKey === key)) return { status: "atlandi", result: { why: "zaten var", key } };
-      if (!acc(P.accountId) || !(+P.amount > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(P.date || "") || !["gelir", "gider"].includes(P.type)) return { status: "hata", result: { err: "eksik alan (accountId, amount, date, type)" } };
+      if (!acc(P.accountId) || !(+P.amount > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(P.date || "") || !["gelir", "gider", "transfer"].includes(P.type)) return { status: "hata", result: { err: "eksik alan (accountId, amount, date, type)" } };
+      if (P.type === "transfer") { // hesaplar arası (ör. kart ödemesi): aynı para birimindeki iki hesap
+        const to = acc(P.toAccountId); if (!to || to.id === P.accountId || accAsset(to) !== accAsset(acc(P.accountId))) return { status: "hata", result: { err: "geçersiz giriş hesabı" } };
+        const t = { id: uid8(), type: "transfer", amount: Math.round(+P.amount * 100) / 100, date: P.date, accountId: P.accountId, toAccountId: to.id, category: "Transfer", sub: "", contactId: "", note: String(P.note || "").slice(0, 140), src: "claude", claudeKey: key };
+        put("txns", t); return { status: "tamam", result: { id: t.id, key } };
+      }
       const t = { id: uid8(), type: P.type, amount: Math.round(+P.amount * 100) / 100, date: P.date, accountId: P.accountId, category: P.category || (P.type === "gelir" ? "Diğer gelir" : "Diğer gider"), sub: P.sub || "", contactId: "", note: String(P.note || "").slice(0, 140), src: "claude", claudeKey: key };
       if (+P.inst > 1 && P.type === "gider") t.inst = +P.inst;
       put("txns", t);
@@ -3382,6 +3387,15 @@ const Bridge = {
       if ((P.date && t.date !== P.date) || (P.amount != null && Math.abs(t.amount - +P.amount) > 0.005)) return { status: "hata", result: { err: "tarih/tutar tutmuyor", id: t.id, date: t.date, amount: t.amount } };
       remove("txns", t.id);
       return { status: "tamam", result: { deleted: clean(t) } }; // geri almak için kaydın tamamı
+    }
+    if (j.kind === "sync") { // kartı bankayla eşitle: "Bankayla eşitle" formundaki kalan limitle aynı hesap
+      const a = acc(P.accountId); if (!a || !isCredit(a)) return { status: "hata", result: { err: "kredi kartı hesabı yok" } };
+      const lim = +P.limit > 0 ? +P.limit : +a.limit, av = +P.avail;
+      if (!(lim > 0) || !isFinite(av) || av < 0 || av > lim) return { status: "hata", result: { err: "limit/kalan limit geçersiz" } };
+      const prev = { syncBal: a.syncBal ?? null, syncDate: a.syncDate ?? null, balance: Math.round(balanceOf(a) * 100) / 100 };
+      const o = { ...a, limit: lim, ...creditAnchor(a.id, lim, av) };
+      put("accounts", o);
+      return { status: "tamam", result: { accountId: a.id, prev, syncBal: o.syncBal, syncDate: o.syncDate } };
     }
     if (j.kind === "acc") { // hesap ayarı: yalnızca açılış bakiyesi/tarihi, limit, kesim günü
       const a = acc(P.accountId); if (!a) return { status: "hata", result: { err: "hesap yok" } };
