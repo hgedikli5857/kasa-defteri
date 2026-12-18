@@ -3395,6 +3395,8 @@ const Bridge = {
       if (!(lim > 0) || !isFinite(av) || av < 0 || av > lim) return { status: "hata", result: { err: "limit/kalan limit geçersiz" } };
       const prev = { syncBal: a.syncBal ?? null, syncDate: a.syncDate ?? null, balance: Math.round(balanceOf(a) * 100) / 100 };
       const o = { ...a, limit: lim, ...creditAnchor(a.id, lim, av) };
+      if (P.spent != null && isFinite(+P.spent) && +P.spent >= 0) Object.assign(o, spentAnchor(a.id), { syncSpent: Math.round(+P.spent * 100) / 100 }); // dönem içi harcamalar (bankadaki)
+      if (P.futInst != null && isFinite(+P.futInst) && +P.futInst >= 0) Object.assign(o, { futInst: Math.round(+P.futInst * 100) / 100, futInstDate: TODAY }); // gelecek dönem taksitleri toplamı
       put("accounts", o);
       return { status: "tamam", result: { accountId: a.id, prev, syncBal: o.syncBal, syncDate: o.syncDate } };
     }
