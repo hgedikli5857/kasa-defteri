@@ -768,6 +768,12 @@ export function parseSms(raw, today = new Date()) {
   let type = "gider", pay = false, cash = false;
   if (/IADE|IPTAL/.test(N)) type = "gelir";
   else if (/(KART\w*|KREDI KARTI\w*)\s*(BORC\w*\s*)?ODEME|ODEMENIZ ALIN|ODEME(NIZ)? YAPILMIS|ODEMENIZ ICIN TESEKKUR|BORC ODEME|TAHSIL EDILMIS/.test(N) && !/ISYERI|ALISVERIS|HARCAMA/.test(N)) { type = "gelir"; pay = true; }
+  // EFT / FAST / havale: "… ile biten hesabinizdan, X hesabina 1.000,00 TL odeme gonderilmistir" (giden) · "… odeme gelmistir" (gelen)
+  let xfer = "";
+  if (!pay && !/ISYERI|ALISVERIS|HARCAMA|IADE/.test(N)) {
+    if (/(ODEME|PARA|HAVALE|EFT|FAST)\s*GONDERIL/.test(N)) { type = "gider"; xfer = "out"; }
+    else if (/(ODEME|PARA|HAVALE|EFT|FAST)\s*(GELMIS|GELDI|YATIRILMIS|YATTI)/.test(N)) { type = "gelir"; xfer = "in"; }
+  }
   if (/NAKIT AVANS|PARA CEKME|PARA CEKIM|ATM/.test(N)) cash = true;
   const im = N.match(/(\d{1,2})\s*TAKSIT/), inst = im && +im[1] > 1 && +im[1] <= 36 ? +im[1] : 0;
   // işyeri: "… tarihinde X işyerinden …" → işyeri kelimesinden önceki, son ayraçtan (tarih, saat, "kartınızla", virgül…) sonraki yazı
@@ -780,6 +786,11 @@ export function parseSms(raw, today = new Date()) {
   if (!desc && !pay) desc = clean(after(t.slice(Math.max(0, main.i - 80), main.i))); // işyeri kelimesi yoksa tutarın hemen önü
   desc = desc.slice(0, 60).trim();
   if (!desc || desc.replace(/[^A-Za-zÇĞİÖŞÜçğıöşü]/g, "").length < 3 || /^(kart|biten|sayın|sayin|değerli|degerli)/i.test(desc)) desc = pay ? "Kredi kartı ödemesi" : cash ? "Nakit çekim" : type === "gelir" ? "İade" : "Kart harcaması";
-  return { kind: "txn", type, pay, cash, amount: Math.round(main.v * 100) / 100, fx, date, time, desc, last4, inst, avail: availT ? availT.v : null, text: t };
+  if (xfer) { // karşı taraf: giden "…, X hesabina", gelen "… X hesabindan"
+    const cm = xfer === "out" ? t.match(/,\s*([^,]{3,60}?)\s+hesab[ıi]na\b/i) : t.match(/(?:,|biten hesab\S*)\s*([^,]{3,60}?)\s+hesab[ıi]ndan\b/i);
+    const who = cm ? cm[1].replace(/\s+/g, " ").trim() : "";
+    desc = (xfer === "out" ? "Giden EFT/FAST" : "Gelen EFT/FAST") + (who ? " · " + who : "");
+  }
+  return { kind: "txn", type, pay, cash, xfer, amount: Math.round(main.v * 100) / 100, fx, date, time, desc, last4, inst, avail: availT ? availT.v : null, text: t };
 }
 export const smsKey = t => { const s = norm(String(t || "")).replace(/[^A-Z0-9]/g, ""); let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return "sms" + (h >>> 0).toString(36) + s.length; };
