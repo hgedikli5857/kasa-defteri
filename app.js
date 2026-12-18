@@ -3376,6 +3376,21 @@ const Bridge = {
       put("txns", t);
       return { status: "tamam", result: { id: t.id, key } };
     }
+    if (j.kind === "del") { // işlem silme: yalnızca tarih ve tutar da tutarsa (yanlış kaydı silmemek için)
+      const t = S.txns.find(x => x.id === P.id);
+      if (!t) return { status: "atlandi", result: { why: "işlem yok", id: P.id } };
+      if ((P.date && t.date !== P.date) || (P.amount != null && Math.abs(t.amount - +P.amount) > 0.005)) return { status: "hata", result: { err: "tarih/tutar tutmuyor", id: t.id, date: t.date, amount: t.amount } };
+      remove("txns", t.id);
+      return { status: "tamam", result: { deleted: clean(t) } }; // geri almak için kaydın tamamı
+    }
+    if (j.kind === "acc") { // hesap ayarı: yalnızca açılış bakiyesi/tarihi, limit, kesim günü
+      const a = acc(P.accountId); if (!a) return { status: "hata", result: { err: "hesap yok" } };
+      const ok = ["opening", "openingDate", "limit", "cutDay"], set = {}, prev = {};
+      for (const [k, v] of Object.entries(P.set || {})) { if (!ok.includes(k)) continue; if (k === "openingDate" ? !/^\d{4}-\d{2}-\d{2}$/.test(v) : !isFinite(+v)) return { status: "hata", result: { err: "geçersiz değer: " + k } }; prev[k] = a[k] ?? null; set[k] = k === "openingDate" ? v : +v; }
+      if (!Object.keys(set).length) return { status: "hata", result: { err: "değişecek alan yok" } };
+      put("accounts", { ...a, ...set });
+      return { status: "tamam", result: { accountId: a.id, prev, set } };
+    }
     return { status: "hata", result: { err: "bilinmeyen iş türü" } };
   },
   async tick(force) {
