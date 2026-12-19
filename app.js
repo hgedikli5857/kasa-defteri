@@ -3347,7 +3347,9 @@ const Bridge = {
       accounts: S.accounts.map(a => clean({ id: a.id, name: accName(a), kind: a.kind, asset: accAsset(a), balance: Math.round(balanceOf(a) * 100) / 100, limit: a.limit, cutDay: a.cutDay, stmtDebt: a.stmtDebt, stmtDate: a.stmtDate, dueDate: a.dueDate, minPay: a.minPay, excl: a.excl || undefined })),
       txns: S.txns.filter(t => t.date >= from).sort((a, b) => a.date < b.date ? 1 : -1).map(t => clean({ id: t.id, d: t.date, ty: t.type, amt: t.amount, acc: t.accountId, to: t.toAccountId, c: t.category, s: t.sub || undefined, n: (t.note || "").slice(0, 80), inst: t.inst, imp: t.importKey ? 1 : undefined, src: t.src })),
       plans: S.plans.filter(p => p.status !== "tamam").map(p => clean({ id: p.id, dir: p.dir, amt: p.amount, due: p.due, c: p.category, n: (p.note || "").slice(0, 80), repeat: p.repeat })),
-      cats: catsObj()
+      cats: catsObj(),
+      bills: billsArr().map(b => clean({ id: b.id, name: b.name, amount: +b.amount || 0, day: b.day, freq: b.freq, month: b.freq === "yıllık" ? b.month : undefined, c: b.cat, s: b.sub || undefined, acc: b.accountId || undefined, match: b.match, active: b.active === false ? false : undefined })),
+      billMonth: (() => { const m = TODAY.slice(0, 7); try { return { m, rows: billRows(m).map(r => clean({ id: r.b.id, st: r.st, due: r.due, exp: r.exp, pay: r.pay ? { id: r.pay.t.id, amt: r.pay.t.amount, d: r.pay.t.date, auto: r.pay.auto || undefined } : undefined })) }; } catch (e) { return { m, err: String(e.message || e) }; } })()
     };
   },
   async runJob(j) {
@@ -3379,6 +3381,7 @@ const Bridge = {
       }
       const t = { id: uid8(), type: P.type, amount: Math.round(+P.amount * 100) / 100, date: P.date, accountId: P.accountId, category: P.category || (P.type === "gelir" ? "Diğer gelir" : "Diğer gider"), sub: P.sub || "", contactId: "", note: String(P.note || "").slice(0, 140), src: "claude", claudeKey: key };
       if (+P.inst > 1 && P.type === "gider") t.inst = +P.inst;
+      if (P.billId && P.type === "gider" && billsArr().some(b => b.id === P.billId) && /^\d{4}-\d{2}$/.test(P.billMonth || "")) { t.billId = P.billId; t.billMonth = P.billMonth; } // fatura ödemesi
       put("txns", t);
       return { status: "tamam", result: { id: t.id, key } };
     }
@@ -3407,6 +3410,39 @@ const Bridge = {
       if (!Object.keys(set).length) return { status: "hata", result: { err: "değişecek alan yok" } };
       put("accounts", { ...a, ...set });
       return { status: "tamam", result: { accountId: a.id, prev, set } };
+    }
+    if (j.kind === "bill") { // sabit ödeme (fatura): tutar/gün/hesap değiştir, bir işlemi o ayın ödemesi olarak bağla ya da bağı kaldır
+      const arr = billsArr(), i = arr.findIndex(b => b.id === P.billId); if (i < 0) return { status: "hata", result: { err: "fatura yok", billId: P.billId } };
+      const b = arr[i], res = { billId: b.id, name: b.name };
+      if (P.set) {
+        const set = {}, prev = {};
+        for (const [k, v] of Object.entries(P.set)) {
+          let ok = false, val = v;
+          if (k === "amount") { val = Math.round(+v * 100) / 100; ok = isFinite(val) && val >= 0; }
+          else if (k === "day") { val = +v; ok = Number.isInteger(val) && val >= 1 && val <= 31; }
+          else if (k === "accountId") ok = v === "" || !!acc(v);
+          else if (k === "active") { val = !!v; ok = true; }
+          else if (k === "match") { val = String(v).slice(0, 200); try { new RegExp(val, "i"); ok = true; } catch (e) { ok = false; } }
+          if (!ok) return { status: "hata", result: { err: "geçersiz değer: " + k } };
+          prev[k] = b[k] ?? null; set[k] = val;
+        }
+        if (!Object.keys(set).length) return { status: "hata", result: { err: "değişecek alan yok" } };
+        arr[i] = { ...b, ...set }; res.prev = prev; res.set = set;
+      }
+      if (P.link) { // { month: "YYYY-MM", txnId }
+        const m = P.link.month, t = S.txns.find(x => x.id === P.link.txnId);
+        if (!/^\d{4}-\d{2}$/.test(m || "") || !t || t.type !== "gider") return { status: "hata", result: { err: "geçersiz bağlantı (ay ya da gider işlemi)" } };
+        const other = S.txns.find(x => x.billId === b.id && x.billMonth === m && x.id !== t.id);
+        if (other) return { status: "hata", result: { err: "bu ay için başka bir ödeme bağlı", txnId: other.id } };
+        put("txns", { ...t, billId: b.id, billMonth: m }); res.linked = { txnId: t.id, month: m, prevBill: t.billId ? t.billId + "|" + t.billMonth : null };
+      }
+      if (P.unlink) { // { month: "YYYY-MM" }
+        const t = S.txns.find(x => x.billId === b.id && x.billMonth === P.unlink.month);
+        if (t) { const o = { ...t }; delete o.billId; delete o.billMonth; put("txns", o); res.unlinked = t.id; } else res.unlinked = null;
+      }
+      if (!P.set && !P.link && !P.unlink) return { status: "hata", result: { err: "set, link ya da unlink gerekli" } };
+      if (P.set) saveBills(arr);
+      return { status: "tamam", result: res };
     }
     return { status: "hata", result: { err: "bilinmeyen iş türü" } };
   },
