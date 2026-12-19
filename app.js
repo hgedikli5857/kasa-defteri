@@ -1851,6 +1851,7 @@ function billPayment(b, m) { // ödeme: bağlanmış işlem ya da ekstreden bulu
   return { t: c[0], auto: true };
 }
 function billExpected(b, m) {
+  if (b.noEst) return 0; // "borç yok / tutar tahmin etme"
   if (+b.amount > 0) return +b.amount;
   for (let i = 1; i <= 6; i++) { const p = billPayment(b, mAdd(m, -i)); if (p) return p.t.amount; }
   return 0;
@@ -1858,7 +1859,7 @@ function billExpected(b, m) {
 function billRows(m) {
   return billsArr().filter(b => billDueIn(b, m)).map(b => {
     const pay = billPayment(b, m), due = billDue(b, m), exp = billExpected(b, m);
-    const st = pay ? "paid" : due >= TODAY ? "wait" : due >= addDays(TODAY, -45) && m >= (b.created || "").slice(0, 7) ? "late" : "none"; // çok eski aylarda kayıt yoksa gecikme sayma
+    const st = pay ? "paid" : due >= TODAY ? "wait" : b.noEst ? "none" : due >= addDays(TODAY, -45) && m >= (b.created || "").slice(0, 7) ? "late" : "none"; // çok eski aylarda kayıt yoksa gecikme sayma
     return { b, m, pay, due, exp, st, left: diffDays(TODAY, due) };
   }).sort((x, y) => (x.st === "paid") - (y.st === "paid") || (x.due < y.due ? -1 : 1));
 }
@@ -1918,6 +1919,7 @@ function billForm(b, preset) {
     <label>Kategori<select id="b-cat">${impCatOptions("gider", catSel)}</select></label></div>
     <div class="f2"><label>Son ödeme günü (ayın kaçı)<input id="b-day" type="number" min="1" max="31" required value="${esc(b.day || 15)}"></label>
     <label>Tahmini tutar (₺)<input id="b-amount" inputmode="decimal" value="${amtStr(b.amount)}" placeholder="Boşsa son ödemeden"></label></div>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="b-noest" ${b.noEst ? "checked" : ""} style="width:auto"> Şu an borcu yok: tutar tahmin etme, gecikme sayma <span class="muted">(gider kalır, ödeyince tutarı yazarsın)</span></label>
     <div class="f2"><label>Sıklık<select id="b-freq">${opt([["aylık", "Her ay"], ["2ay", "2 ayda bir"], ["yıllık", "Yılda bir"]], b.freq || "aylık")}</select></label>
     <label id="b-month-row" ${b.freq === "yıllık" ? "" : "hidden"}>Hangi ay<select id="b-month">${opt([...Array(12)].map((_, i) => [String(i + 1), mfmtL.format(new Date(2026, i, 1)).split(" ")[0]]), String(b.month || 1))}</select></label></div>
     <div class="f2"><label>Ödeme hesabı<select id="b-acc"><option value="">— seçme —</option>${accOpts(b.accountId)}</select></label>
@@ -2667,7 +2669,7 @@ function submitForm(f) {
   } else if (kind === "bill") {
     const [c, sb = ""] = v("#b-cat").split("|"), day = Math.min(31, Math.max(1, parseInt(v("#b-day"), 10) || 1));
     const arr = billsArr(), old = arr.find(x => x.id === id) || {};
-    const o = { ...old, id: id || uid8(), name: v("#b-name"), cat: c, sub: sb, day, amount: parseAmt(v("#b-amount")) || 0, freq: v("#b-freq"), month: +v("#b-month") || 1, accountId: v("#b-acc"), remind: +v("#b-remind") || 0, match: v("#b-match"), start: old.start || mAdd(TODAY.slice(0, 7), -12), created: old.created || TODAY };
+    const o = { ...old, id: id || uid8(), name: v("#b-name"), cat: c, sub: sb, day, amount: parseAmt(v("#b-amount")) || 0, noEst: !!document.querySelector("#b-noest")?.checked, freq: v("#b-freq"), month: +v("#b-month") || 1, accountId: v("#b-acc"), remind: +v("#b-remind") || 0, match: v("#b-match"), start: old.start || mAdd(TODAY.slice(0, 7), -12), created: old.created || TODAY };
     if (!o.name) { toast("Ad gir."); return; }
     const i = arr.findIndex(x => x.id === o.id); if (i >= 0) arr[i] = o; else arr.push(o);
     saveBills(arr); toast(id ? "Güncellendi" : `${o.name} eklendi`); closeSheet(); return;
