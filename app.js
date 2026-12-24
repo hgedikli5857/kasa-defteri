@@ -508,11 +508,11 @@ function smsAccount(p) {
   const cards = S.accounts.filter(isCredit); if (!p.last4 && cards.length === 1) return cards[0].id;
   const m = ls.get("kd-sms-acc:" + (p.last4 || "x")); return acc(m) ? m : "";
 }
-function smsItems(texts) {
+function smsItems(texts, meta = []) { // meta[i] = { at: e-posta zamanı (ms), id: e-posta kimliği } — metinde tarih yoksa e-postanın gününü kullanır, aynı metinli ayrı harcamalar birbirini silmesin
   const learned = learnedMap(), seen = new Set();
-  return texts.map(text => {
-    const p = IMP.parseSms(text); if (!p) return { text, bad: true };
-    const key = IMP.smsKey(text), accId = smsAccount(p);
+  return texts.map((text, i) => {
+    const M = meta[i] || {}, p = IMP.parseSms(text, M.at ? new Date(M.at) : undefined); if (!p) return { text, bad: true };
+    const key = IMP.smsKey(text + (M.id ? "|" + M.id : "")), accId = smsAccount(p);
     if (p.kind === "stmt") return { text, p, key, accId, stmt: true, sel: !!accId };
     let cat = p.pay ? "" : IMP.guessCategory(p.desc, p.type === "gelir" ? 1 : -1, learned);
     if (!p.pay && !cat.includes("|")) { const g = IMP.guessSub(p.desc); if (g && subsOf(p.type, cat).includes(g)) cat += "|" + g; }
@@ -587,13 +587,14 @@ function mailText(p) {
 async function smsFromGmail() {
   if (ls.get("kd-sms-mail") !== "1") return { n: 0 };
   const done = gmailDone(), r = await Gmail.api("messages?maxResults=30&q=" + encodeURIComponent(`subject:${SMS_SUBJ} newer_than:14d`));
-  const texts = [], keys = [];
+  const texts = [], keys = [], meta = [];
   for (const m0 of r.messages || []) {
     const k = "sms|" + m0.id; if (done[k]) continue;
-    const m = await Gmail.api("messages/" + m0.id + "?format=full"); texts.push(...smsSplit(mailText(m.payload) || m.snippet || "")); keys.push(k);
+    const m = await Gmail.api("messages/" + m0.id + "?format=full"), parts = smsSplit(mailText(m.payload) || m.snippet || "");
+    texts.push(...parts); parts.forEach(() => meta.push({ at: +m.internalDate || 0, id: m0.id })); keys.push(k);
   }
   let n = 0, miss = 0;
-  if (texts.length) { const its = smsItems(texts).filter(x => !x.bad); miss = its.filter(x => !x.accId && !x.dup).length; n = await smsCommit(its, true); }
+  if (texts.length) { const its = smsItems(texts, meta).filter(x => !x.bad); miss = its.filter(x => !x.accId && !x.dup).length; n = await smsCommit(its, true); }
   keys.forEach(k => { done[k] = Date.now(); }); ls.set("kd-gmail-done", JSON.stringify(done)); ls.set("kd-sms-last", new Date().toISOString());
   return { n, miss };
 }

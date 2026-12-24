@@ -779,7 +779,7 @@ export function parseSms(raw, today = new Date()) {
   // işyeri: "… tarihinde X işyerinden …" → işyeri kelimesinden önceki, son ayraçtan (tarih, saat, "kartınızla", virgül…) sonraki yazı
   const BND = /(?:\d{1,2}[./]\d{1,2}[./]\d{2,4}|tarihinde|saat|\d{1,2}[:.]\d{2}(?:['’][dt][ae]n?)?|kart[ıi]n[ıi]z\S*|kart\s*no\S*|biten|nolu|numaral\S*|\bile\b|,|:|\(|\))\s*/gi;
   const after = s0 => { let k = 0; for (const m of s0.matchAll(BND)) k = m.index + m[0].length; return s0.slice(k); };
-  const clean = s0 => s0.replace(/\b(tutarında|tutarinda|tutarlı|tutarli|toplam|adına|adina)\b.*$/i, "").replace(/['’]\s*$/, "").replace(/\s+/g, " ").trim();
+  const clean = s0 => s0.replace(/\b(tutarında|tutarinda|tutarlı|tutarli|toplam|adına|adina)\b.*$/i, "").replace(/['’]\s*$/, "").replace(/\s+/g, " ").trim().replace(/\s+adl[ıi]$/i, "");
   let desc = "", em = t.match(/\s(?:isyerinden|işyerinden|isyerinde|işyerinde|üye işyerinden|uye isyerinden|firmasından|firmasindan|firmasında|firmasinda)\b/i);
   if (em) desc = clean(after(t.slice(Math.max(0, em.index - 80), em.index)));
   if (!desc) { em = t.match(/(?:isyeri|işyeri|üye işyeri|uye isyeri|açıklama|aciklama)\s*:\s*([^,.;]{3,50})/i); if (em) desc = clean(em[1]); }
